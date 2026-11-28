@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gary Backpack Status</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --muted: #6b7280; --line: #e3e5e9;
+    --accent: #2563eb; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --info: #0e7490;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1115; --card: #181b21; --text: #eef0f3; --muted: #9aa1ad; --line: #2a2e36;
+      --accent: #60a5fa; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #22d3ee;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1115; --card: #181b21; --text: #eef0f3; --muted: #9aa1ad; --line: #2a2e36;
+    --accent: #60a5fa; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 480px; margin: 0 auto; display: grid; gap: 12px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; }
+  .conn { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .volts { font-size: 56px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .volts small { font-size: 24px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+  .bstate { margin-top: 8px; font-weight: 600; }
+  .hint { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile .label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .tile .value { font-size: 20px; font-weight: 600; margin-top: 4px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .info { color: var(--info); }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 14px 16px; width: 100%;
+    background: var(--accent); color: #fff; cursor: pointer;
+  }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 12px; }
+  .age { font-size: 13px; color: var(--muted); text-align: center; }
+  details { font-size: 13px; color: var(--muted); }
+  pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; max-height: 160px; overflow: auto; }
+  .msg { font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>gary_backpack</h1>
+    <div class="conn"><span class="dot" id="dot"></span><span id="connText">Not connected</span></div>
+  </header>
+
+  <div class="card msg" id="noBt" hidden>
+    This browser can't use Bluetooth. On iPhone, open this page in the free <b>Bluefy</b> browser app. On Android, use Chrome.
+  </div>
+
+  <section class="card">
+    <div class="volts"><span id="volts">--.--</span><small>V</small></div>
+    <div class="bstate" id="bstate">Battery: no data</div>
+    <div class="hint" id="bhint">Connect to read the car battery.</div>
+  </section>
+
+  <section class="grid">
+    <div class="card tile"><div class="label">Ignition (ACC)</div><div class="value" id="acc">-</div></div>
+    <div class="card tile"><div class="label">Override</div><div class="value" id="ovr">-</div></div>
+    <div class="card tile"><div class="label">Pi power</div><div class="value" id="pwr">-</div></div>
+    <div class="card tile"><div class="label">Pi</div><div class="value" id="pi">-</div></div>
+  </section>
+
+  <section class="card tile">
+    <div class="label">Controller</div>
+    <div class="value" id="st">-</div>
+    <div class="hint" id="sthint"></div>
+  </section>
+
+  <div class="row">
+    <button id="connect">Connect</button>
+    <button id="refresh" class="secondary" disabled>Refresh</button>
+  </div>
+  <div class="age" id="age"></div>
+
+  <details>
+    <summary>Raw lines</summary>
+    <pre id="raw"></pre>
+  </details>
+</main>
+
+<script>
+  const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+  const NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+  const NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+  const $ = (id) => document.getElementById(id);
+
+  const BATT = {
+    OK:       ["Battery OK", "ok", "Normal."],
+    CHARGING: ["Charging", "ok", "Alternator is charging the battery."],
+    CRANK:    ["Cranking", "info", "Engine starting; readings paused for 15 s."],
+    WARN:     ["Battery low", "warn", "Below 12.2 V. Start the engine soon, or the Pi will shut down to protect it."],
+    LOW:      ["Battery very low", "bad", "Pi shut down and locked out until the engine charges the battery."],
+  };
+  const STATE = {
+    OFF:       ["Off", "Pi is off. Waiting for ACC or the override."],
+    RUNNING:   ["Running", "Pi is powered."],
+    OFF_DELAY: ["Off delay", "ACC is off. Shutdown starts after 20 s unless ACC comes back."],
+    SHUTDOWN:  ["Shutting down", "Pi asked to shut down; power is cut once it halts."],
+    POWER_CUT: ["Power cut", "Pi power is off for at least 5 s."],
+  };
+
+  let device = null, rx = null, buf = "", lastAt = 0;
+  const dec = new TextDecoder();
+
+  if (!navigator.bluetooth) { $("noBt").hidden = false; $("connect").disabled = true; }
+
+  function setConn(on, text) {
+    $("dot").classList.toggle("on", on);
+    $("connText").textContent = text;
+    $("connect").textContent = on ? "Disconnect" : "Connect";
+    $("refresh").disabled = !on;
+  }
+
+  function onOff(el, v, onClass) {
+    el.textContent = v === "ON" || v === "RUN" ? (v === "RUN" ? "Running" : "On") : v === "OFF" ? "Off" : v || "-";
+    el.className = "value " + (v === "ON" || v === "RUN" ? onClass : "");
+  }
+
+  function show(line) {
+    const f = {};
+    line.trim().split(/\s+/).forEach((kv) => { const i = kv.indexOf("="); if (i > 0) f[kv.slice(0, i)] = kv.slice(i + 1); });
+    if (!("ST" in f)) return;
+    $("volts").textContent = f.V && f.V !== "-" ? Number(f.V).toFixed(2) : "--.--";
+    const b = BATT[f.B];
+    if (b) {
+      $("bstate").textContent = b[0]; $("bstate").className = "bstate " + b[1]; $("bhint").textContent = b[2];
+    } else {
+      $("bstate").textContent = "Battery monitor off"; $("bstate").className = "bstate"; $("bhint").textContent = "";
+    }
+    onOff($("acc"), f.ACC, "ok");
+    onOff($("ovr"), f.OVR, "warn");
+    onOff($("pwr"), f.PWR, "ok");
+    onOff($("pi"), f.PI, "ok");
+    const s = STATE[f.ST] || [f.ST, ""];
+    $("st").textContent = s[0]; $("sthint").textContent = s[1];
+    lastAt = Date.now();
+    const raw = $("raw");
+    raw.textContent = (line.trim() + "\n" + raw.textContent).split("\n").slice(0, 30).join("\n");
+  }
+
+  function onData(e) {
+    buf += dec.decode(e.target.value);
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) { show(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    if (buf.length > 200) buf = "";
+  }
+
+  async function connect() {
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "gary_backpack" }, { services: [NUS] }],
+        optionalServices: [NUS],
+      });
+      device.addEventListener("gattserverdisconnected", () => { setConn(false, "Disconnected"); rx = null; });
+      setConn(false, "Connecting...");
+      const server = await device.gatt.connect();
+      const svc = await server.getPrimaryService(NUS);
+      const tx = await svc.getCharacteristic(NUS_TX);
+      rx = await svc.getCharacteristic(NUS_RX);
+      tx.addEventListener("characteristicvaluechanged", onData);
+      await tx.startNotifications();
+      setConn(true, "Connected to " + (device.name || "gary_backpack"));
+      const v = await tx.readValue();       // latest line right away
+      show(dec.decode(v));
+    } catch (err) {
+      setConn(false, err && err.name === "NotFoundError" ? "Not connected" : "Couldn't connect");
+      if (err && err.name !== "NotFoundError") $("bhint").textContent = "Error: " + err.message + ". Is the car within range and the Pico awake?";
+    }
+  }
+
+  $("connect").onclick = () => {
+    if (device && device.gatt.connected) device.gatt.disconnect(); else connect();
+  };
+  $("refresh").onclick = async () => {
+    try { if (rx) await rx.writeValue(new TextEncoder().encode("?")); } catch (e) {}
+  };
+
+  setInterval(() => {
+    if (!lastAt) { $("age").textContent = ""; return; }
+    const s = Math.round((Date.now() - lastAt) / 1000);
+    $("age").textContent = s < 3 ? "Live" : "Last update " + s + " s ago";
+  }, 1000);
+</script>
+</body>
+</html>
