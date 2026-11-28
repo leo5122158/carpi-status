@@ -45,6 +45,11 @@
     background: var(--accent); color: #fff; cursor: pointer;
   }
   button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button.danger { background: var(--bad); }
+  input {
+    font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); width: 100%; min-width: 0;
+  }
   button:disabled { opacity: .5; }
   .row { display: flex; gap: 12px; }
   .age { font-size: 13px; color: var(--muted); text-align: center; }
@@ -81,6 +86,16 @@
     <div class="label">Controller</div>
     <div class="value" id="st">-</div>
     <div class="hint" id="sthint"></div>
+  </section>
+
+  <section class="card tile">
+    <div class="label">Reboot Pi</div>
+    <div class="hint">Shuts the Pi down cleanly, cuts its power for 5 s, then powers it back on. Works while the car is on and the override is off.</div>
+    <div class="row" style="margin-top:12px">
+      <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" maxlength="8">
+      <button id="reboot" class="danger" disabled>Reboot</button>
+    </div>
+    <div class="hint" id="rebootMsg"></div>
   </section>
 
   <div class="row">
@@ -126,6 +141,7 @@
     $("connText").textContent = text;
     $("connect").textContent = on ? "Disconnect" : "Connect";
     $("refresh").disabled = !on;
+    $("reboot").disabled = !on;
   }
 
   function onOff(el, v, onClass) {
@@ -134,6 +150,12 @@
   }
 
   function show(line) {
+    if (line.startsWith("MSG=")) {
+      const m = line.slice(4).trim();
+      $("rebootMsg").textContent = m.charAt(0).toUpperCase() + m.slice(1) + ".";
+      $("rebootMsg").className = "hint " + (m.startsWith("rebooting") ? "ok" : "bad");
+      return;
+    }
     const f = {};
     line.trim().split(/\s+/).forEach((kv) => { const i = kv.indexOf("="); if (i > 0) f[kv.slice(0, i)] = kv.slice(i + 1); });
     if (!("ST" in f)) return;
@@ -190,6 +212,26 @@
   };
   $("refresh").onclick = async () => {
     try { if (rx) await rx.writeValue(new TextEncoder().encode("?")); } catch (e) {}
+  };
+
+  try { $("pin").value = localStorage.getItem("carpi-pin") || ""; } catch (e) {}
+  let confirmTimer = null;
+  $("reboot").onclick = async () => {
+    const pin = $("pin").value.trim();
+    if (!pin) { $("rebootMsg").textContent = "Enter the PIN first."; $("rebootMsg").className = "hint bad"; return; }
+    if (!confirmTimer) {
+      $("reboot").textContent = "Tap again";
+      confirmTimer = setTimeout(() => { confirmTimer = null; $("reboot").textContent = "Reboot"; }, 4000);
+      return;
+    }
+    clearTimeout(confirmTimer); confirmTimer = null; $("reboot").textContent = "Reboot";
+    try { localStorage.setItem("carpi-pin", pin); } catch (e) {}
+    try {
+      await rx.writeValue(new TextEncoder().encode("REBOOT " + pin));
+      $("rebootMsg").textContent = "Sent, waiting for the Pico..."; $("rebootMsg").className = "hint";
+    } catch (e) {
+      $("rebootMsg").textContent = "Couldn't send: " + e.message; $("rebootMsg").className = "hint bad";
+    }
   };
 
   setInterval(() => {
